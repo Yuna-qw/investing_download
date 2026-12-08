@@ -3,6 +3,7 @@ import re
 import numpy as np
 import pandas as pd
 import util.aSetting as aSetting
+from util.master_paths import fill_file_paths
 
 import warnings
 warnings.filterwarnings("ignore")
@@ -141,6 +142,7 @@ def parse_raw_dates_to_month(data_series):
 
 
 Master = pd.read_excel(MasterSheet, sheet_name='RawData', engine='openpyxl')
+Master = fill_file_paths(Master)
 print(Master.head())  # cat: check if load in data
 
 namesOrg = Master[['NoSecurity', 'Choose_to_Download', 'Choose_to_DataCombine', 'Choose_to_ModelDev', 'Update_time', 'FilePath',

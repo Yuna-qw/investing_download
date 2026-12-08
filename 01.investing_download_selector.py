@@ -11,6 +11,7 @@ import csv
 import argparse
 import json
 import re
+import shutil
 import socket
 import time
 from datetime import datetime
@@ -21,8 +22,10 @@ from urllib.parse import urlparse
 from urllib.request import Request, urlopen
 
 import pandas as pd
+from openpyxl import load_workbook
 
 from util import aSetting
+from util.master_paths import fill_file_paths, resolve_file_path
 
 
 # ===================== User selector =====================
@@ -194,10 +197,55 @@ def selected_sources():
 
 def load_master_rows():
     master = pd.read_excel(MASTER, sheet_name="RawData", engine="openpyxl")
+
+    master = fill_file_paths(master)
     mask = master["Choose_to_Download"].astype(str).str.lower().eq("yes")
     if "Update_time" in master.columns:
         mask &= pd.to_numeric(master["Update_time"], errors="coerce").eq(int(UPDATE))
     return master.loc[mask].copy()
+
+
+def prepare_current_master():
+    """Reuse the current master, or rename the previous master once; update its month."""
+    source = PROJECT_ROOT / aSetting.MasterOrigin
+    target = PROJECT_ROOT / aSetting.MasterSheet
+    if target.is_file():
+        print(f"Using existing current-month master: {target}", flush=True)
+    else:
+        if not source.is_file():
+            raise FileNotFoundError(
+                f"Neither current-month master nor previous master exists. "
+                f"Current: {target}; previous: {source}"
+            )
+        target.parent.mkdir(parents=True, exist_ok=True)
+        shutil.move(str(source), str(target))
+        print(f"Moved previous master into current-month file: {target}", flush=True)
+
+    workbook = load_workbook(target)
+    if "RawData" not in workbook.sheetnames:
+        raise KeyError("The master workbook has no 'RawData' sheet")
+    sheet = workbook["RawData"]
+    headers = {cell.value: cell.column for cell in sheet[1] if cell.value is not None}
+    if "Update_time" not in headers:
+        raise KeyError("The 'RawData' sheet has no 'Update_time' column")
+
+    month_column = headers["Update_time"]
+    changed = 0
+    for row_number in range(2, sheet.max_row + 1):
+        cell = sheet.cell(row=row_number, column=month_column)
+        if cell.value is not None and str(cell.value).strip():
+            cell.value = int(UPDATE)
+            changed += 1
+    path_column = headers.get("FilePath")
+    if path_column is None:
+        workbook.close()
+        raise KeyError("The 'RawData' sheet has no 'FilePath' column")
+    for cells in sheet.iter_rows(min_row=2):
+        row = {name: cells[index - 1].value for name, index in headers.items()}
+        cells[path_column - 1].value = resolve_file_path(row)
+    workbook.save(target)
+    workbook.close()
+    print(f"Saved master {target}; set Update_time={UPDATE} in {changed} rows and saved FilePath values", flush=True)
 
 
 def initialize_output_tables(rows):
@@ -258,6 +306,7 @@ def main():
     parser.add_argument("--fallback-full", action="store_true",
                         help="If the limited run has fewer successful downloads than its limit, retry the full eligible list.")
     args = parser.parse_args()
+    prepare_current_master()
     rows = load_master_rows()
     sources = selected_sources()
     full_rows = rows
@@ -308,3 +357,8 @@ def main():
 
 if __name__ == "__main__":
     main()
+
+
+
+
+
